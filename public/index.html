@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Global Crypto Arbitrage Scanner</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <!-- Header -->
+  <header class="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-white shadow-lg shadow-blue-600/30">AS</div>
+        <div>
+          <h1 class="text-lg font-bold tracking-tight">Global Arbitrage <span class="text-blue-400">Scanner</span></h1>
+          <p class="text-xs text-slate-400" id="feedStats">Connecting to global exchanges...</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2.5 text-xs">
+        <span class="bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-lg">
+          NGN Rail (Quidax): <strong id="usdtNgn" class="text-emerald-400">₦---</strong>
+        </span>
+        <button onclick="testTelegram()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-lg font-medium transition">
+          Test Telegram
+        </button>
+        <button onclick="scan()" class="bg-blue-600 hover:bg-blue-500 px-4 py-1.5 rounded-lg font-semibold transition">
+          Refresh
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 py-6 space-y-5">
+    <!-- Controls -->
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div class="flex flex-wrap bg-slate-900 p-1 rounded-xl border border-slate-800 gap-1">
+        <button onclick="setTab('spotPerp')" id="btn-spotPerp" class="tab px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-600 text-white">Spot ↔ Futures</button>
+        <button onclick="setTab('perpPerp')" id="btn-perpPerp" class="tab px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">Futures ↔ Futures</button>
+        <button onclick="setTab('spotSpot')" id="btn-spotSpot" class="tab px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">Spot ↔ Spot</button>
+        <button onclick="setTab('funding')" id="btn-funding" class="tab px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">Funding Rates</button>
+        <button onclick="setTab('calc')" id="btn-calc" class="tab px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">Calculator</button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-3 text-xs">
+        <input id="searchCoin" type="text" placeholder="Search coin (BTC, PEPE, SOL...)" oninput="renderActive()" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 w-52 text-white" />
+        <label class="text-slate-400">Min Vol ($):
+          <input id="minVol" type="number" value="50000" onchange="scan()" class="ml-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 w-24 text-white" />
+        </label>
+        <label class="text-slate-400">Max %:
+          <input id="maxSpread" type="number" value="75" onchange="scan()" class="ml-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 w-16 text-white" />
+        </label>
+      </div>
+    </div>
+
+    <!-- Main Table -->
+    <div id="tableWrapper" class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm text-left">
+          <thead id="tableHead" class="bg-slate-800/70 text-slate-400 text-xs uppercase"></thead>
+          <tbody id="tableBody" class="divide-y divide-slate-800"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Calculator -->
+    <div id="calcWrapper" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-6">
+      <h2 class="text-lg font-bold mb-4">Hedge & Spread Profit Simulator</h2>
+      <div class="grid md:grid-cols-2 gap-6">
+        <div class="space-y-3">
+          <div>
+            <label class="text-xs text-slate-400">Position Size per Leg ($ USDT)</label>
+            <input id="cSize" type="number" value="1000" oninput="calc()" class="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2" />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="text-xs text-slate-400">Long / Buy Price ($)</label>
+              <input id="cBuy" type="number" step="any" value="0.0088" oninput="calc()" class="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2" />
+            </div>
+            <div>
+              <label class="text-xs text-slate-400">Short / Sell Price ($)</label>
+              <input id="cSell" type="number" step="any" value="0.0145" oninput="calc()" class="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2" />
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="text-xs text-slate-400">Combined Exchange Fees (%)</label>
+              <input id="cFee" type="number" step="0.01" value="0.20" oninput="calc()" class="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2" />
+            </div>
+            <div>
+              <label class="text-xs text-slate-400">Transfer / Slippage ($)</label>
+              <input id="cTx" type="number" step="0.1" value="1.00" oninput="calc()" class="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2" />
+            </div>
+          </div>
+        </div>
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-5 flex flex-col justify-center space-y-3">
+          <div class="flex justify-between text-sm"><span class="text-slate-400">Gross Spread:</span><span id="outGross" class="font-mono">0%</span></div>
+          <div class="flex justify-between text-sm"><span class="text-slate-400">Estimated Fees:</span><span id="outFee" class="font-mono text-rose-400">$0</span></div>
+          <hr class="border-slate-800" />
+          <div class="flex justify-between text-xl font-bold"><span>Net Profit (When Gap Closes):</span><span id="outNet" class="text-emerald-400">$0.00</span></div>
+          <div class="flex justify-between text-xs text-slate-400"><span>NGN Value:</span><span id="outNgn">₦0</span></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Order Book & 4-Check Inspector Modal -->
+  <div id="inspectModal" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-3xl w-full p-6 space-y-4 shadow-2xl">
+      <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+        <div>
+          <h3 id="modalTitle" class="text-lg font-bold">Inspect Trade</h3>
+          <p id="modalSub" class="text-xs text-slate-400"></p>
+        </div>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white text-xl px-2">&times;</button>
+      </div>
+
+      <div id="modalContent" class="grid md:grid-cols-2 gap-4 text-xs"></div>
+
+      <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-300 space-y-1">
+        <div class="font-semibold text-amber-300">Pre-Trade 4-Point Checklist:</div>
+        <div>1. <strong>Volume / Depth:</strong> Can the top 3 order book levels absorb your full trade size?</div>
+        <div>2. <strong>Fees + Funding:</strong> Count taker fees on both sides + funding rate direction.</div>
+        <div>3. <strong>Transfers Open:</strong> For Spot→Spot, confirm deposit/withdrawal chain is active on both venues.</div>
+        <div>4. <strong>Equal Hedge:</strong> Open the same coin quantity on both sides with low leverage.</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let latestData = null;
+    let activeTab = 'spotPerp';
+    let refNgn = 1600;
+
+    function setTab(t) {
+      activeTab = t;
+      document.querySelectorAll('.tab').forEach(b => {
+        b.classList.remove('bg-blue-600', 'text-white');
+        b.classList.add('text-slate-400');
+      });
+      document.getElementById('btn-' + t).classList.add('bg-blue-600', 'text-white');
+      document.getElementById('btn-' + t).classList.remove('text-slate-400');
+
+      const isCalc = t === 'calc';
+      document.getElementById('tableWrapper').classList.toggle('hidden', isCalc);
+      document.getElementById('calcWrapper').classList.toggle('hidden', !isCalc);
+      if (!isCalc) renderActive();
+    }
+
+    function sim(buy, sell) {
+      document.getElementById('cBuy').value = buy;
+      document.getElementById('cSell').value = sell;
+      calc();
+      setTab('calc');
+    }
+
+    function calc() {
+      const size = +document.getElementById('cSize').value || 0;
+      const buy = +document.getElementById('cBuy').value || 0;
+      const sell = +document.getElementById('cSell').value || 0;
+      const feePct = (+document.getElementById('cFee').value || 0) / 100;
+      const tx = +document.getElementById('cTx').value || 0;
+      if (size <= 0 || buy <= 0 || sell <= 0) return;
+
+      const grossPct = ((sell - buy) / buy) * 100;
+      const feeAmt = size * feePct + tx;
+      const net = (size * (grossPct / 100)) - feeAmt;
+      document.getElementById('outGross').textContent = `${grossPct.toFixed(2)}%`;
+      document.getElementById('outFee').textContent = `$${feeAmt.toFixed(2)}`;
+      document.getElementById('outNet').textContent = `$${net.toFixed(2)} (${((net/size)*100).toFixed(2)}%)`;
+      document.getElementById('outNet').className = net >= 0 ? 'text-emerald-400' : 'text-rose-400';
+      document.getElementById('outNgn').textContent = `₦${Math.round(net * refNgn).toLocaleString()}`;
+    }
+
+    async function inspectTrade(symbol, longEx, shortEx) {
+      document.getElementById('inspectModal').classList.remove('hidden');
+      document.getElementById('modalTitle').textContent = `${symbol} — Live Order Book`;
+      document.getElementById('modalSub').textContent = `Long/Buy: ${longEx}  vs  Short/Sell: ${shortEx}`;
+      document.getElementById('modalContent').innerHTML = `<div class="col-span-2 py-8 text-center text-slate-400">Fetching live order books...</div>`;
+
+      try {
+        const res = await fetch(`/api/inspect?symbol=${encodeURIComponent(symbol)}&longEx=${encodeURIComponent(longEx)}&shortEx=${encodeURIComponent(shortEx)}`);
+        const d = await res.json();
+
+        const renderBook = (title, book, highlightType) => {
+          if (!book.asks?.length && !book.bids?.length) {
+            return `<div class="bg-slate-950 border border-slate-800 rounded-xl p-4"><div class="font-bold mb-2">${title}</div><div class="text-slate-500">${book.note || 'No depth available.'}</div></div>`;
+          }
+          const rows = (highlightType === 'ask' ? book.asks : book.bids).slice(0, 5);
+          return `
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-4">
+              <div class="font-bold mb-2">${title} (${highlightType === 'ask' ? 'Top Asks - You Buy' : 'Top Bids - You Sell'})</div>
+              <div class="space-y-1 font-mono">
+                ${rows.map(([p, q]) => `<div class="flex justify-between"><span class="${highlightType === 'ask' ? 'text-emerald-400' : 'text-rose-400'}">$${p}</span><span class="text-slate-400">${q.toLocaleString()} ($${Math.round(p*q).toLocaleString()})</span></div>`).join('')}
+              </div>
+            </div>
+          `;
+        };
+
+        document.getElementById('modalContent').innerHTML =
+          renderBook(longEx, d.longBook, 'ask') + renderBook(shortEx, d.shortBook, 'bid');
+      } catch (err) {
+        document.getElementById('modalContent').innerHTML = `<div class="col-span-2 text-rose-400">Error loading order books: ${err.message}</div>`;
+      }
+    }
+
+    function closeModal() {
+      document.getElementById('inspectModal').classList.add('hidden');
+    }
+
+    async function testTelegram() {
+      const res = await fetch('/api/test-telegram', { method: 'POST' });
+      const data = await res.json();
+      alert(data.ok ? 'Telegram test alert sent!' : `Telegram not configured: ${data.error}`);
+    }
+
+    function renderActive() {
+      if (!latestData) return;
+      const q = document.getElementById('searchCoin').value.trim().toUpperCase();
+      const head = document.getElementById('tableHead');
+      const body = document.getElementById('tableBody');
+
+      if (activeTab === 'funding') {
+        head.innerHTML = `<tr>
+          <th class="px-4 py-3">Coin</th>
+          <th class="px-4 py-3">Long Perp (Lowest Funding)</th>
+          <th class="px-4 py-3">Short Perp (Highest Funding)</th>
+          <th class="px-4 py-3">Funding Spread</th>
+          <th class="px-4 py-3">Est. APR</th>
+        </tr>`;
+        const rows = latestData.fundingMatrix.filter(r => r.symbol.includes(q));
+        body.innerHTML = rows.map(r => `
+          <tr class="hover:bg-slate-800/40">
+            <td class="px-4 py-3 font-bold">${r.symbol}</td>
+            <td class="px-4 py-3">${r.longExchange} <span class="text-xs font-mono text-rose-400">(${r.longRate.toFixed(4)}%)</span></td>
+            <td class="px-4 py-3">${r.shortExchange} <span class="text-xs font-mono text-emerald-400">(${r.shortRate.toFixed(4)}%)</span></td>
+            <td class="px-4 py-3 font-mono font-bold text-emerald-400">+${r.spreadPct.toFixed(4)}%</td>
+            <td class="px-4 py-3 font-mono text-xs">${r.aprPct.toFixed(1)}%</td>
+          </tr>
+        `).join('') || `<tr><td colspan="5" class="p-6 text-center text-slate-500">No funding spreads found.</td></tr>`;
+        return;
+      }
+
+      const listKey = activeTab === 'spotPerp' ? 'spotToPerp' : activeTab === 'perpPerp' ? 'perpToPerp' : 'spotToSpot';
+      const rows = (latestData[listKey] || []).filter(r => r.symbol.includes(q));
+
+      head.innerHTML = `<tr>
+        <th class="px-4 py-3">Pair</th>
+        <th class="px-4 py-3">Buy / Long (Ask)</th>
+        <th class="px-4 py-3">Sell / Short (Bid)</th>
+        <th class="px-4 py-3">24h Min Vol</th>
+        <th class="px-4 py-3">Net Spread</th>
+        <th class="px-4 py-3">Funding Diff</th>
+        <th class="px-4 py-3">Status</th>
+        <th class="px-4 py-3">Actions</th>
+      </tr>`;
+
+      body.innerHTML = rows.map(r => `
+        <tr class="hover:bg-slate-800/40">
+          <td class="px-4 py-3 font-bold">${r.symbol}</td>
+          <td class="px-4 py-3">${r.longExchange}<div class="text-xs font-mono text-slate-400">$${r.longPrice}</div></td>
+          <td class="px-4 py-3">${r.shortExchange}<div class="text-xs font-mono text-slate-400">$${r.shortPrice}</div></td>
+          <td class="px-4 py-3 text-xs font-mono">$${Math.round(r.minVol24h).toLocaleString()}</td>
+          <td class="px-4 py-3 font-mono font-bold text-emerald-400">+${r.netPct.toFixed(2)}%</td>
+          <td class="px-4 py-3 font-mono text-xs ${r.fundingSpreadPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${r.fundingSpreadPct.toFixed(4)}%</td>
+          <td class="px-4 py-3 text-xs">
+            ${r.walletWarning ? '<span class="bg-rose-500/20 text-rose-300 px-2 py-0.5 rounded">⚠️ Check Wallet</span>' : '<span class="text-slate-400">' + r.ageSec + 's old</span>'}
+          </td>
+          <td class="px-4 py-3 flex gap-1.5">
+            <button onclick="inspectTrade('${r.symbol}', '${r.longExchange}', '${r.shortExchange}')" class="bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 border border-blue-500/30 px-2.5 py-1 rounded text-xs">Inspect</button>
+            <button onclick="sim(${r.longPrice}, ${r.shortPrice})" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1 rounded text-xs">Calc</button>
+          </td>
+        </tr>
+      `).join('') || `<tr><td colspan="8" class="p-6 text-center text-slate-500">No spreads matching filters right now. Lower Min Vol to scan small-cap coins.</td></tr>`;
+    }
+
+    async function scan() {
+      const minVol = document.getElementById('minVol').value;
+      const maxSpread = document.getElementById('maxSpread').value;
+      const res = await fetch(`/api/scan?minVol=${minVol}&maxSpread=${maxSpread}`);
+      latestData = await res.json();
+      refNgn = latestData.usdtNgn || 1600;
+      document.getElementById('usdtNgn').textContent = `₦${refNgn.toLocaleString()}`;
+      document.getElementById('feedStats').textContent = `${latestData.stats.spotMarketsLoaded} Spot + ${latestData.stats.perpMarketsLoaded} Perp markets live • Updated ${new Date(latestData.updatedAt).toLocaleTimeString()}`;
+      renderActive();
+      calc();
+    }
+
+    scan();
+    setInterval(scan, 10000);
+  </script>
+</body>
+</html>
