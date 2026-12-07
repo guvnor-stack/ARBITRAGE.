@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Global Crypto Arbitrage & Demo Trading Desk</title>
+  <title>Autonomous Crypto Arbitrage Bot</title>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
@@ -12,17 +12,20 @@
       <div class="flex items-center gap-3">
         <div class="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-white shadow-lg shadow-blue-600/30">AS</div>
         <div>
-          <h1 class="text-lg font-bold tracking-tight">Global Arbitrage <span class="text-blue-400">Scanner</span></h1>
+          <h1 class="text-lg font-bold tracking-tight">Autonomous Arb <span class="text-blue-400">Bot</span></h1>
           <p class="text-xs text-slate-400" id="feedStats">Connecting to global exchanges...</p>
         </div>
       </div>
 
       <div class="flex flex-wrap items-center gap-2.5 text-xs">
+        <button onclick="setTab('bot')" id="topBotBadge" class="px-3 py-1.5 rounded-lg font-semibold border transition bg-slate-800 border-slate-700 text-slate-300">
+          🤖 Auto-Bot: OFF
+        </button>
         <span class="bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 px-3 py-1.5 rounded-lg">
-          Demo Wallet: <strong id="demoBalanceTop">$10,000.00</strong>
+          Demo Cash: <strong id="botCashTop">$10,000.00</strong>
         </span>
         <span class="bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-lg">
-          NGN (Quidax): <strong id="usdtNgn" class="text-emerald-400">₦---</strong>
+          NGN: <strong id="usdtNgn" class="text-emerald-400">₦---</strong>
         </span>
         <button onclick="testDiscord()" class="bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/30 px-3 py-1.5 rounded-lg font-medium transition">
           Test Discord
@@ -35,18 +38,18 @@
   </header>
 
   <main class="max-w-7xl mx-auto px-4 py-6 space-y-5">
-    <!-- Tabs & Filters -->
+    <!-- Tabs -->
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div class="flex flex-wrap bg-slate-900 p-1 rounded-xl border border-slate-800 gap-1">
-        <button onclick="setTab('spotPerp')" id="btn-spotPerp" class="tab px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-600 text-white">Spot ↔ Futures</button>
+        <button onclick="setTab('bot')" id="btn-bot" class="tab px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white">🤖 Auto-Bot Desk</button>
+        <button onclick="setTab('spotPerp')" id="btn-spotPerp" class="tab px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">Spot ↔ Futures</button>
         <button onclick="setTab('perpPerp')" id="btn-perpPerp" class="tab px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">Futures ↔ Futures</button>
         <button onclick="setTab('spotSpot')" id="btn-spotSpot" class="tab px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">Spot ↔ Spot</button>
         <button onclick="setTab('funding')" id="btn-funding" class="tab px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">Funding Rates</button>
-        <button onclick="setTab('demo')" id="btn-demo" class="tab px-3.5 py-2 rounded-lg text-xs font-semibold text-emerald-400 hover:text-white">Demo Portfolio (<span id="openDemoCount">0</span>)</button>
         <button onclick="setTab('calc')" id="btn-calc" class="tab px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">Calculator</button>
       </div>
 
-      <div class="flex flex-wrap items-center gap-3 text-xs">
+      <div id="filterBar" class="hidden flex flex-wrap items-center gap-3 text-xs">
         <input id="searchCoin" type="text" placeholder="Search coin (BTC, PEPE, SOL...)" oninput="renderActive()" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 w-52 text-white" />
         <label class="text-slate-400">Min Vol ($):
           <input id="minVol" type="number" value="50000" onchange="scan()" class="ml-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 w-24 text-white" />
@@ -57,69 +60,119 @@
       </div>
     </div>
 
-    <!-- Scanner Table -->
-    <div id="tableWrapper" class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
-      <div class="overflow-x-auto">
-        <table class="w-full text-sm text-left">
-          <thead id="tableHead" class="bg-slate-800/70 text-slate-400 text-xs uppercase"></thead>
-          <tbody id="tableBody" class="divide-y divide-slate-800"></tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Demo Trading Portfolio Panel -->
-    <div id="demoWrapper" class="hidden space-y-5">
-      <div class="grid sm:grid-cols-4 gap-4">
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <div class="text-xs text-slate-400">Available Demo Cash</div>
-          <div id="demoCash" class="text-2xl font-bold text-white mt-1">$10,000.00</div>
-        </div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <div class="text-xs text-slate-400">Unrealized Hedge P&L</div>
-          <div id="demoUnrealized" class="text-2xl font-bold text-slate-300 mt-1">$0.00</div>
-        </div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <div class="text-xs text-slate-400">Total Realized Profit</div>
-          <div id="demoRealized" class="text-2xl font-bold text-emerald-400 mt-1">$0.00</div>
-        </div>
-        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
-          <div class="text-xs text-slate-400">Win Rate (<span id="demoTradesCount">0</span> Closed)</div>
-          <div class="flex items-center justify-between mt-1">
-            <span id="demoWinRate" class="text-2xl font-bold text-blue-400">--%</span>
-            <button onclick="resetDemo()" class="text-xs bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 px-2.5 py-1 rounded border border-rose-500/30">Reset $10k</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Open Demo Positions -->
-      <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
-        <div class="p-4 border-b border-slate-800 flex justify-between items-center">
+    <!-- AUTONOMOUS BOT DESK -->
+    <section id="botWrapper" class="space-y-5">
+      <!-- Controls & Stats -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
           <div>
-            <h2 class="font-bold">Open Demo Hedges (Live Prices)</h2>
-            <p class="text-xs text-slate-400">Notice how one side goes red while the other goes green—judge the trade by Combined Net P&L!</p>
+            <h2 class="text-lg font-bold flex items-center gap-2">
+              Autonomous Arbitrage Auto-Trader <span class="text-[11px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">SAFE DEMO MODE</span>
+            </h2>
+            <p class="text-xs text-slate-400 mt-0.5">Automatically scans, checks order books & wallets, enters PERFECT trades, and closes them on target profit.</p>
+          </div>
+          <div class="flex items-center gap-3">
+            <button onclick="toggleBot()" id="botMainToggle" class="px-6 py-2.5 rounded-xl text-sm font-bold transition shadow-lg bg-emerald-600 hover:bg-emerald-500 text-white">
+              ▶ Start Auto-Bot
+            </button>
+            <button onclick="resetBot()" class="px-3 py-2.5 rounded-xl text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300">
+              Reset $10k
+            </button>
           </div>
         </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm text-left">
-            <thead class="bg-slate-800/70 text-slate-400 text-xs uppercase">
-              <tr>
-                <th class="px-4 py-3">Pair & Strategy</th>
-                <th class="px-4 py-3">Size / Leg</th>
-                <th class="px-4 py-3">Long Side P&L</th>
-                <th class="px-4 py-3">Short Side P&L</th>
-                <th class="px-4 py-3">Combined Net P&L</th>
-                <th class="px-4 py-3">Action</th>
-              </tr>
-            </thead>
-            <tbody id="openDemoBody" class="divide-y divide-slate-800"></tbody>
-          </table>
+
+        <!-- Bot Rules -->
+        <div class="grid grid-cols-2 md:grid-cols-6 gap-3 text-xs">
+          <div>
+            <label class="text-slate-400 block mb-1">Size / Leg ($)</label>
+            <input id="cfgSize" type="number" value="500" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+          </div>
+          <div>
+            <label class="text-slate-400 block mb-1">Min Net Spread (%)</label>
+            <input id="cfgMinPct" type="number" step="0.1" value="1.0" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+          </div>
+          <div>
+            <label class="text-slate-400 block mb-1">Min Risk Score</label>
+            <input id="cfgMinScore" type="number" value="80" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+          </div>
+          <div>
+            <label class="text-slate-400 block mb-1">Max Open Hedges</label>
+            <input id="cfgMaxOpen" type="number" value="3" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+          </div>
+          <div>
+            <label class="text-slate-400 block mb-1">Take Profit (%)</label>
+            <input id="cfgTP" type="number" step="0.1" value="0.4" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+          </div>
+          <div class="flex flex-col justify-end gap-1.5">
+            <label class="flex items-center gap-2 text-slate-300 cursor-pointer">
+              <input id="cfgHedgedOnly" type="checkbox" checked class="rounded bg-slate-950 border-slate-700" />
+              <span>Hedged Only (No Transfers)</span>
+            </label>
+            <button onclick="saveBotConfig()" class="bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 border border-blue-500/30 py-1.5 rounded-lg font-semibold">
+              Save Rules
+            </button>
+          </div>
+        </div>
+
+        <!-- Account Summary -->
+        <div class="grid sm:grid-cols-4 gap-4 pt-2">
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-4">
+            <div class="text-xs text-slate-400">Available Demo Cash</div>
+            <div id="botCash" class="text-2xl font-bold text-white mt-1">$10,000.00</div>
+          </div>
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-4">
+            <div class="text-xs text-slate-400">Open Unrealized P&L</div>
+            <div id="botUnrealized" class="text-2xl font-bold text-slate-300 mt-1">$0.00</div>
+          </div>
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-4">
+            <div class="text-xs text-slate-400">Total Realized Profit</div>
+            <div id="botRealized" class="text-2xl font-bold text-emerald-400 mt-1">$0.00</div>
+          </div>
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-4">
+            <div class="text-xs text-slate-400">Win Rate (<span id="botClosedCount">0</span> Closed)</div>
+            <div id="botWinRate" class="text-2xl font-bold text-blue-400 mt-1">--%</div>
+          </div>
         </div>
       </div>
 
-      <!-- Closed Demo History -->
+      <!-- Open Hedges + Live Bot Log -->
+      <div class="grid lg:grid-cols-3 gap-5">
+        <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="p-4 border-b border-slate-800">
+            <h3 class="font-bold">Open Auto-Bot Hedges (Monitored Every 25s)</h3>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-800/70 text-slate-400 text-xs uppercase">
+                <tr>
+                  <th class="px-4 py-3">Pair</th>
+                  <th class="px-4 py-3">Long Side</th>
+                  <th class="px-4 py-3">Short Side</th>
+                  <th class="px-4 py-3">Combined Net P&L</th>
+                  <th class="px-4 py-3">Action</th>
+                </tr>
+              </thead>
+              <tbody id="botOpenBody" class="divide-y divide-slate-800"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Live Bot Brain Log -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
+          <div class="p-4 border-b border-slate-800">
+            <h3 class="font-bold">Live Bot Decision Log</h3>
+            <p class="text-[11px] text-slate-400">Shows why the bot entered or skipped coins</p>
+          </div>
+          <div id="botLogs" class="p-3 space-y-1.5 text-xs font-mono text-slate-300 max-h-80 overflow-y-auto bg-slate-950/60 flex-1">
+            <div class="text-slate-500">Click "Start Auto-Bot" above to begin autonomous scanning & trading...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Closed Trade History -->
       <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
         <div class="p-4 border-b border-slate-800">
-          <h2 class="font-bold">Closed Demo Trade History</h2>
+          <h3 class="font-bold">Completed Auto-Bot Trades</h3>
         </div>
         <div class="overflow-x-auto">
           <table class="w-full text-sm text-left">
@@ -127,15 +180,25 @@
               <tr>
                 <th class="px-4 py-3">Pair</th>
                 <th class="px-4 py-3">Route</th>
-                <th class="px-4 py-3">Size</th>
+                <th class="px-4 py-3">Exit Reason</th>
                 <th class="px-4 py-3">Long P&L</th>
                 <th class="px-4 py-3">Short P&L</th>
-                <th class="px-4 py-3">Final Net Profit</th>
+                <th class="px-4 py-3">Final Net</th>
               </tr>
             </thead>
-            <tbody id="closedDemoBody" class="divide-y divide-slate-800"></tbody>
+            <tbody id="botClosedBody" class="divide-y divide-slate-800"></tbody>
           </table>
         </div>
+      </div>
+    </section>
+
+    <!-- Manual Scanner Table -->
+    <div id="tableWrapper" class="hidden bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm text-left">
+          <thead id="tableHead" class="bg-slate-800/70 text-slate-400 text-xs uppercase"></thead>
+          <tbody id="tableBody" class="divide-y divide-slate-800"></tbody>
+        </table>
       </div>
     </div>
 
@@ -173,14 +236,14 @@
           <div class="flex justify-between text-sm"><span class="text-slate-400">Gross Spread:</span><span id="outGross" class="font-mono">0%</span></div>
           <div class="flex justify-between text-sm"><span class="text-slate-400">Estimated Fees:</span><span id="outFee" class="font-mono text-rose-400">$0</span></div>
           <hr class="border-slate-800" />
-          <div class="flex justify-between text-xl font-bold"><span>Net Profit (When Gap Closes):</span><span id="outNet" class="text-emerald-400">$0.00</span></div>
+          <div class="flex justify-between text-xl font-bold"><span>Net Profit:</span><span id="outNet" class="text-emerald-400">$0.00</span></div>
           <div class="flex justify-between text-xs text-slate-400"><span>NGN Value:</span><span id="outNgn">₦0</span></div>
         </div>
       </div>
     </div>
   </main>
 
-  <!-- PRE-TRADE AUDIT & DEMO EXECUTION MODAL -->
+  <!-- Manual Pre-Trade Audit Modal -->
   <div id="auditModal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
     <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-4xl w-full p-6 space-y-5 shadow-2xl my-auto">
       <div class="flex flex-wrap justify-between items-start gap-4 border-b border-slate-800 pb-4">
@@ -196,57 +259,149 @@
           <button onclick="closeAuditModal()" class="text-slate-400 hover:text-white text-2xl px-2 leading-none">&times;</button>
         </div>
       </div>
-
-      <div id="auditBody" class="space-y-4">
-        <div class="py-12 text-center text-slate-400">Running live order book depth, wallet speed & risk checks...</div>
-      </div>
+      <div id="auditBody" class="space-y-4"></div>
     </div>
   </div>
 
   <script>
     let latestData = null;
-    let activeTab = 'spotPerp';
+    let botStatus = null;
+    let activeTab = 'bot';
     let refNgn = 1600;
     let currentAuditParams = null;
-    let lastAuditResult = null;
-
-    // Demo Portfolio Persistence in localStorage
-    const DEMO_KEY = 'arb_demo_portfolio_v1';
-    function getDemoState() {
-      const saved = localStorage.getItem(DEMO_KEY);
-      if (saved) return JSON.parse(saved);
-      return { cash: 10000, openTrades: [], closedTrades: [] };
-    }
-    function saveDemoState(st) {
-      localStorage.setItem(DEMO_KEY, JSON.stringify(st));
-      updateDemoTopbar();
-    }
-    function resetDemo() {
-      if (!confirm('Reset your Demo Wallet back to $10,000.00?')) return;
-      saveDemoState({ cash: 10000, openTrades: [], closedTrades: [] });
-      renderDemo();
-    }
-    function updateDemoTopbar() {
-      const st = getDemoState();
-      document.getElementById('demoBalanceTop').textContent = `$${st.cash.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      document.getElementById('openDemoCount').textContent = st.openTrades.length;
-    }
 
     function setTab(t) {
       activeTab = t;
       document.querySelectorAll('.tab').forEach(b => {
-        b.classList.remove('bg-blue-600', 'text-white');
-        if (!b.id.includes('demo')) b.classList.add('text-slate-400');
+        b.classList.remove('bg-blue-600', 'bg-emerald-600', 'text-white');
+        b.classList.add('text-slate-400');
       });
-      document.getElementById('btn-' + t).classList.add('bg-blue-600', 'text-white');
-      document.getElementById('btn-' + t).classList.remove('text-slate-400');
+      const activeBtn = document.getElementById('btn-' + t);
+      activeBtn.classList.add(t === 'bot' ? 'bg-emerald-600' : 'bg-blue-600', 'text-white');
+      activeBtn.classList.remove('text-slate-400');
 
-      document.getElementById('tableWrapper').classList.toggle('hidden', t === 'calc' || t === 'demo');
+      document.getElementById('botWrapper').classList.toggle('hidden', t !== 'bot');
       document.getElementById('calcWrapper').classList.toggle('hidden', t !== 'calc');
-      document.getElementById('demoWrapper').classList.toggle('hidden', t !== 'demo');
+      const isTable = t !== 'bot' && t !== 'calc';
+      document.getElementById('tableWrapper').classList.toggle('hidden', !isTable);
+      document.getElementById('filterBar').classList.toggle('hidden', !isTable);
 
-      if (t === 'demo') renderDemo();
-      else if (t !== 'calc') renderActive();
+      if (t === 'bot') refreshBotStatus();
+      else if (isTable) renderActive();
+    }
+
+    async function refreshBotStatus() {
+      try {
+        const res = await fetch('/api/bot/status');
+        botStatus = await res.json();
+        refNgn = botStatus.usdtNgn || refNgn;
+
+        const badge = document.getElementById('topBotBadge');
+        const mainBtn = document.getElementById('botMainToggle');
+        if (botStatus.enabled) {
+          badge.textContent = '🤖 Auto-Bot: ON';
+          badge.className = 'px-3 py-1.5 rounded-lg font-semibold border transition bg-emerald-500/20 border-emerald-500/40 text-emerald-300';
+          mainBtn.textContent = '⏸ Pause Auto-Bot';
+          mainBtn.className = 'px-6 py-2.5 rounded-xl text-sm font-bold transition shadow-lg bg-rose-600 hover:bg-rose-500 text-white';
+        } else {
+          badge.textContent = '🤖 Auto-Bot: OFF';
+          badge.className = 'px-3 py-1.5 rounded-lg font-semibold border transition bg-slate-800 border-slate-700 text-slate-300';
+          mainBtn.textContent = '▶ Start Auto-Bot';
+          mainBtn.className = 'px-6 py-2.5 rounded-xl text-sm font-bold transition shadow-lg bg-emerald-600 hover:bg-emerald-500 text-white';
+        }
+
+        document.getElementById('botCashTop').textContent = `$${botStatus.cash.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        document.getElementById('botCash').textContent = `$${botStatus.cash.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+        const unreal = botStatus.openTrades.reduce((a, b) => a + b.netPnl, 0);
+        const real = botStatus.closedTrades.reduce((a, b) => a + b.netPnl, 0);
+        const wins = botStatus.closedTrades.filter(c => c.netPnl > 0).length;
+        const winRate = botStatus.closedTrades.length ? Math.round((wins / botStatus.closedTrades.length) * 100) + '%' : '--%';
+
+        document.getElementById('botUnrealized').textContent = `${unreal >= 0 ? '+' : ''}$${unreal.toFixed(2)}`;
+        document.getElementById('botUnrealized').className = `text-2xl font-bold mt-1 ${unreal >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+        document.getElementById('botRealized').textContent = `${real >= 0 ? '+' : ''}$${real.toFixed(2)}`;
+        document.getElementById('botRealized').className = `text-2xl font-bold mt-1 ${real >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+        document.getElementById('botClosedCount').textContent = botStatus.closedTrades.length;
+        document.getElementById('botWinRate').textContent = winRate;
+
+        document.getElementById('botOpenBody').innerHTML = botStatus.openTrades.map(t => `
+          <tr class="hover:bg-slate-800/40">
+            <td class="px-4 py-3">
+              <div class="font-bold">${t.symbol}</div>
+              <div class="text-xs text-slate-400">${t.strategy} (Score ${t.auditScore})</div>
+            </td>
+            <td class="px-4 py-3 font-mono text-xs">
+              <div>${t.longEx}</div>
+              <div class="${t.longPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${t.longPnl >= 0 ? '+' : ''}$${t.longPnl.toFixed(2)}</div>
+            </td>
+            <td class="px-4 py-3 font-mono text-xs">
+              <div>${t.shortEx}</div>
+              <div class="${t.shortPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${t.shortPnl >= 0 ? '+' : ''}$${t.shortPnl.toFixed(2)}</div>
+            </td>
+            <td class="px-4 py-3 font-mono font-bold ${t.netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">
+              ${t.netPnl >= 0 ? '+' : ''}$${t.netPnl.toFixed(2)}
+              <div class="text-[11px] font-normal text-slate-400">₦${Math.round(t.netPnl * refNgn).toLocaleString()}</div>
+            </td>
+            <td class="px-4 py-3">
+              <button onclick="manualCloseBotTrade(${t.id})" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1 rounded text-xs">Close Now</button>
+            </td>
+          </tr>
+        `).join('') || `<tr><td colspan="5" class="p-6 text-center text-slate-500">No open auto-trades yet. The bot only enters trades scoring PERFECT TO ENTER!</td></tr>`;
+
+        document.getElementById('botClosedBody').innerHTML = botStatus.closedTrades.map(c => `
+          <tr class="hover:bg-slate-800/40">
+            <td class="px-4 py-3 font-bold">${c.symbol}</td>
+            <td class="px-4 py-3 text-xs text-slate-300">${c.longEx} ↔ ${c.shortEx}</td>
+            <td class="px-4 py-3 text-xs text-slate-400">${c.closeReason}</td>
+            <td class="px-4 py-3 font-mono text-xs ${c.longPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${c.longPnl >= 0 ? '+' : ''}$${c.longPnl.toFixed(2)}</td>
+            <td class="px-4 py-3 font-mono text-xs ${c.shortPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${c.shortPnl >= 0 ? '+' : ''}$${c.shortPnl.toFixed(2)}</td>
+            <td class="px-4 py-3 font-mono font-bold ${c.netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${c.netPnl >= 0 ? '+' : ''}$${c.netPnl.toFixed(2)}</td>
+          </tr>
+        `).join('') || `<tr><td colspan="6" class="p-6 text-center text-slate-500">No closed bot trades yet.</td></tr>`;
+
+        if (botStatus.logs.length) {
+          document.getElementById('botLogs').innerHTML = botStatus.logs.map(l => `<div class="border-b border-slate-900 pb-1">${l}</div>`).join('');
+        }
+      } catch (e) { console.error(e); }
+    }
+
+    async function toggleBot() {
+      const next = !(botStatus?.enabled);
+      await fetch('/api/bot/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: next }),
+      });
+      refreshBotStatus();
+    }
+
+    async function saveBotConfig() {
+      await fetch('/api/bot/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tradeSizeUsd: +document.getElementById('cfgSize').value,
+          minNetPct: +document.getElementById('cfgMinPct').value,
+          minScore: +document.getElementById('cfgMinScore').value,
+          maxOpenTrades: +document.getElementById('cfgMaxOpen').value,
+          takeProfitPct: +document.getElementById('cfgTP').value,
+          hedgedOnly: document.getElementById('cfgHedgedOnly').checked,
+        }),
+      });
+      alert('Auto-Bot rules updated!');
+      refreshBotStatus();
+    }
+
+    async function manualCloseBotTrade(id) {
+      await fetch(`/api/bot/close/${id}`, { method: 'POST' });
+      refreshBotStatus();
+    }
+
+    async function resetBot() {
+      if (!confirm('Reset Demo Auto-Bot account back to $10,000?')) return;
+      await fetch('/api/bot/reset', { method: 'POST' });
+      refreshBotStatus();
     }
 
     function sim(buy, sell) {
@@ -274,7 +429,6 @@
       document.getElementById('outNgn').textContent = `₦${Math.round(net * refNgn).toLocaleString()}`;
     }
 
-    // PRE-TRADE AUDIT MODAL
     function openPreTrade(row) {
       currentAuditParams = row;
       document.getElementById('auditModal').classList.remove('hidden');
@@ -291,254 +445,42 @@
       if (!currentAuditParams) return;
       const r = currentAuditParams;
       const size = +document.getElementById('auditSize').value || 1000;
-      document.getElementById('auditBody').innerHTML = `<div class="py-12 text-center text-slate-400">Checking live order book depth, wallet transfer swiftness & risk score for $${size}...</div>`;
+      document.getElementById('auditBody').innerHTML = `<div class="py-12 text-center text-slate-400">Running live order book, wallet & risk checks for $${size}...</div>`;
 
-      try {
-        const qs = new URLSearchParams({
-          symbol: r.symbol,
-          longEx: r.longExchange,
-          shortEx: r.shortExchange,
-          strategy: r.strategy,
-          tradeSizeUsd: size,
-          ageSec: r.ageSec || 0,
-          minVol24h: r.minVol24h || 0,
-        });
-        const res = await fetch(`/api/pretrade?${qs.toString()}`);
-        const a = await res.json();
-        lastAuditResult = a;
-
-        const bannerStyles = a.verdictColor === 'green'
-          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-          : a.verdictColor === 'amber'
-            ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-            : 'bg-rose-500/15 border-rose-500/40 text-rose-300';
-
-        const bannerIcon = a.verdictColor === 'green' ? '✅' : a.verdictColor === 'amber' ? '⚠️' : '🛑';
-
-        const renderBook = (title, levels, simData, type) => {
-          const rows = (levels || []).slice(0, 5);
-          return `
-            <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
-              <div class="flex justify-between items-center">
-                <span class="font-bold text-sm">${title}</span>
-                <span class="text-[11px] px-2 py-0.5 rounded ${simData.canFill ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}">
-                  ${simData.canFill ? 'Can Fill $' + size : 'Too Thin!'}
-                </span>
-              </div>
-              <div class="text-xs text-slate-400 flex justify-between">
-                <span>Avg Fill: <strong class="text-white">$${simData.avgPrice ? simData.avgPrice.toPrecision(6) : '---'}</strong></span>
-                <span>Slippage: <strong class="${simData.slippagePct > 0.3 ? 'text-rose-400' : 'text-emerald-400'}">${simData.slippagePct.toFixed(2)}%</strong></span>
-              </div>
-              <div class="space-y-1 font-mono text-xs pt-1 border-t border-slate-800">
-                ${rows.length ? rows.map(([p, q]) => `
-                  <div class="flex justify-between">
-                    <span class="${type === 'ask' ? 'text-emerald-400' : 'text-rose-400'}">$${p}</span>
-                    <span class="text-slate-400">${q.toLocaleString()} ($${Math.round(p*q).toLocaleString()})</span>
-                  </div>`).join('') : '<div class="text-slate-500">No live order book depth available.</div>'}
-              </div>
-            </div>
-          `;
-        };
-
-        document.getElementById('auditBody').innerHTML = `
-          <!-- Verdict Banner -->
-          <div class="border rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 ${bannerStyles}">
-            <div>
-              <div class="text-xs uppercase font-semibold opacity-80">Pre-Trade Verdict (Risk Score: ${a.score}/100)</div>
-              <div class="text-2xl font-extrabold mt-0.5">${bannerIcon} ${a.verdict}</div>
-            </div>
-            <div class="text-right">
-              <div class="text-xs opacity-80">Real Net Profit (After Slippage & Fees)</div>
-              <div class="text-xl font-bold font-mono">+${a.realNetPct.toFixed(2)}% ($${a.estNetUsd.toFixed(2)} / ₦${Math.round(a.estNetUsd * refNgn).toLocaleString()})</div>
-            </div>
-          </div>
-
-          <!-- 4-Point Automated Checks -->
-          <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2.5">
-            <div class="text-xs font-bold uppercase text-slate-400">Automated Pre-Trade Checks</div>
-            ${a.checks.map(c => `
-              <div class="flex items-start gap-2.5 text-xs">
-                <span class="mt-0.5">${c.pass === true ? '✅' : c.pass === 'warn' ? '⚠️' : '❌'}</span>
-                <div><strong class="text-slate-200">${c.label}:</strong> <span class="text-slate-400">${c.detail}</span></div>
-              </div>
-            `).join('')}
-            ${a.sharedFastChains?.length ? `
-              <div class="pt-2 border-t border-slate-800 flex flex-wrap gap-2 text-[11px]">
-                <span class="text-slate-400">Matching Open Networks:</span>
-                ${a.sharedFastChains.map(ch => `
-                  <span class="px-2 py-0.5 rounded border ${ch.congested ? 'bg-amber-500/20 border-amber-500/40 text-amber-300' : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'}">
-                    ${ch.chain} ${ch.isFast ? '⚡Swift' : ''} ${ch.withdrawFeeCoins ? '(Fee: ' + ch.withdrawFeeCoins + ')' : ''}
-                  </span>
-                `).join('')}
-              </div>
-            ` : ''}
-          </div>
-
-          <!-- Side-by-Side Order Books -->
-          <div class="grid md:grid-cols-2 gap-4">
-            ${renderBook(a.longEx + ' (You Buy/Long)', a.longBook.asks, a.longSim, 'ask')}
-            ${renderBook(a.shortEx + ' (You Sell/Short)', a.shortBook.bids, a.shortSim, 'bid')}
-          </div>
-
-          <!-- Action Buttons -->
-          <div class="flex flex-wrap justify-between items-center gap-3 pt-2 border-t border-slate-800">
-            <div class="text-xs text-slate-400">Practice this exact trade with virtual money before using real capital.</div>
-            <div class="flex gap-2">
-              <button onclick="openDemoTradeFromAudit()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-5 py-2.5 rounded-xl text-xs font-bold shadow-lg shadow-emerald-600/20 transition">
-                🚀 Open Demo Trade ($${size} Virtual)
-              </button>
-            </div>
-          </div>
-        `;
-      } catch (err) {
-        document.getElementById('auditBody').innerHTML = `<div class="text-rose-400 p-4">Audit error: ${err.message}</div>`;
-      }
-    }
-
-    function openDemoTradeFromAudit() {
-      if (!lastAuditResult) return;
-      const a = lastAuditResult;
-      const st = getDemoState();
-      const neededCash = a.tradeSizeUsd * 2; // 2 legs (Long + Short)
-
-      if (st.cash < neededCash) {
-        alert(`Not enough Demo Cash! You need $${neededCash.toLocaleString()} ($${a.tradeSizeUsd} per leg). Available: $${st.cash.toFixed(2)}.`);
-        return;
-      }
-
-      const entryLong = a.longSim.avgPrice || currentAuditParams.longPrice;
-      const entryShort = a.shortSim.avgPrice || currentAuditParams.shortPrice;
-      const coins = a.tradeSizeUsd / entryLong;
-
-      st.cash -= neededCash;
-      st.openTrades.unshift({
-        id: Date.now(),
-        symbol: a.symbol,
-        strategy: a.strategy,
-        longEx: a.longEx,
-        shortEx: a.shortEx,
-        sizePerLeg: a.tradeSizeUsd,
-        coins,
-        entryLong,
-        entryShort,
-        openedAt: new Date().toISOString(),
+      const qs = new URLSearchParams({
+        symbol: r.symbol, longEx: r.longExchange, shortEx: r.shortExchange,
+        strategy: r.strategy, tradeSizeUsd: size, ageSec: r.ageSec || 0, minVol24h: r.minVol24h || 0,
       });
+      const res = await fetch(`/api/pretrade?${qs.toString()}`);
+      const a = await res.json();
 
-      saveDemoState(st);
-      closeAuditModal();
-      setTab('demo');
-    }
+      const bannerStyles = a.verdictColor === 'green'
+        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+        : a.verdictColor === 'amber'
+          ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+          : 'bg-rose-500/15 border-rose-500/40 text-rose-300';
 
-    async function renderDemo() {
-      const st = getDemoState();
-      const queries = [];
-      for (const t of st.openTrades) {
-        queries.push({ symbol: t.symbol, exchange: t.longEx });
-        queries.push({ symbol: t.symbol, exchange: t.shortEx });
-      }
-
-      let livePrices = {};
-      if (queries.length) {
-        try {
-          const res = await fetch('/api/demo-prices', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ queries }),
-          });
-          const d = await res.json();
-          livePrices = d.prices || {};
-        } catch (_) {}
-      }
-
-      let totalUnrealized = 0;
-      const openBody = document.getElementById('openDemoBody');
-
-      openBody.innerHTML = st.openTrades.map(t => {
-        const longLive = livePrices[`${t.symbol}:${t.longEx}`]?.bid || t.entryLong;   // To close Long, we sell at Bid
-        const shortLive = livePrices[`${t.symbol}:${t.shortEx}`]?.ask || t.entryShort; // To close Short, we buy back at Ask
-
-        const longPnl = (longLive - t.entryLong) * t.coins;
-        const shortPnl = (t.entryShort - shortLive) * t.coins;
-        const feesUsd = (t.sizePerLeg * 2) * 0.002; // 0.2% roundtrip
-        const netPnl = longPnl + shortPnl - feesUsd;
-        totalUnrealized += netPnl;
-
-        return `
-          <tr class="hover:bg-slate-800/40">
-            <td class="px-4 py-3">
-              <div class="font-bold">${t.symbol}</div>
-              <div class="text-xs text-slate-400">${t.strategy}</div>
-            </td>
-            <td class="px-4 py-3 font-mono text-xs">$${t.sizePerLeg.toLocaleString()}<div class="text-slate-500">${t.coins.toFixed(3)} coins</div></td>
-            <td class="px-4 py-3 font-mono text-xs">
-              <div>${t.longEx}</div>
-              <div class="${longPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${longPnl >= 0 ? '+' : ''}$${longPnl.toFixed(2)}</div>
-              <div class="text-slate-500">$${t.entryLong} → $${longLive}</div>
-            </td>
-            <td class="px-4 py-3 font-mono text-xs">
-              <div>${t.shortEx}</div>
-              <div class="${shortPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${shortPnl >= 0 ? '+' : ''}$${shortPnl.toFixed(2)}</div>
-              <div class="text-slate-500">$${t.entryShort} → $${shortLive}</div>
-            </td>
-            <td class="px-4 py-3 font-mono font-bold ${netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">
-              ${netPnl >= 0 ? '+' : ''}$${netPnl.toFixed(2)}
-              <div class="text-[11px] font-normal text-slate-400">₦${Math.round(netPnl * refNgn).toLocaleString()}</div>
-            </td>
-            <td class="px-4 py-3">
-              <button onclick="closeDemoTrade(${t.id}, ${longPnl}, ${shortPnl}, ${netPnl})" class="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1.5 rounded-lg text-xs font-semibold">
-                Close Hedge
-              </button>
-            </td>
-          </tr>
-        `;
-      }).join('') || `<tr><td colspan="6" class="p-6 text-center text-slate-500">No open demo trades. Go to the scanner and click "Pre-Trade & Demo" on any opportunity!</td></tr>`;
-
-      const totalRealized = st.closedTrades.reduce((acc, c) => acc + c.netPnl, 0);
-      const wins = st.closedTrades.filter(c => c.netPnl > 0).length;
-      const winRate = st.closedTrades.length ? Math.round((wins / st.closedTrades.length) * 100) + '%' : '--%';
-
-      document.getElementById('demoCash').textContent = `$${st.cash.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      document.getElementById('demoUnrealized').textContent = `${totalUnrealized >= 0 ? '+' : ''}$${totalUnrealized.toFixed(2)}`;
-      document.getElementById('demoUnrealized').className = `text-2xl font-bold mt-1 ${totalUnrealized >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
-      document.getElementById('demoRealized').textContent = `${totalRealized >= 0 ? '+' : ''}$${totalRealized.toFixed(2)}`;
-      document.getElementById('demoRealized').className = `text-2xl font-bold mt-1 ${totalRealized >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
-      document.getElementById('demoTradesCount').textContent = st.closedTrades.length;
-      document.getElementById('demoWinRate').textContent = winRate;
-
-      document.getElementById('closedDemoBody').innerHTML = st.closedTrades.map(c => `
-        <tr class="hover:bg-slate-800/40">
-          <td class="px-4 py-3 font-bold">${c.symbol}</td>
-          <td class="px-4 py-3 text-xs text-slate-300">${c.longEx} ↔ ${c.shortEx}</td>
-          <td class="px-4 py-3 font-mono text-xs">$${c.sizePerLeg.toLocaleString()}</td>
-          <td class="px-4 py-3 font-mono text-xs ${c.longPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${c.longPnl >= 0 ? '+' : ''}$${c.longPnl.toFixed(2)}</td>
-          <td class="px-4 py-3 font-mono text-xs ${c.shortPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${c.shortPnl >= 0 ? '+' : ''}$${c.shortPnl.toFixed(2)}</td>
-          <td class="px-4 py-3 font-mono font-bold ${c.netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${c.netPnl >= 0 ? '+' : ''}$${c.netPnl.toFixed(2)}</td>
-        </tr>
-      `).join('') || `<tr><td colspan="6" class="p-6 text-center text-slate-500">No closed demo trades yet.</td></tr>`;
-    }
-
-    function closeDemoTrade(id, longPnl, shortPnl, netPnl) {
-      const st = getDemoState();
-      const idx = st.openTrades.findIndex(t => t.id === id);
-      if (idx === -1) return;
-      const trade = st.openTrades[idx];
-      st.openTrades.splice(idx, 1);
-      st.cash += (trade.sizePerLeg * 2) + netPnl;
-      st.closedTrades.unshift({
-        ...trade,
-        longPnl,
-        shortPnl,
-        netPnl,
-        closedAt: new Date().toISOString(),
-      });
-      saveDemoState(st);
-      renderDemo();
+      document.getElementById('auditBody').innerHTML = `
+        <div class="border rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 ${bannerStyles}">
+          <div>
+            <div class="text-xs uppercase font-semibold opacity-80">Pre-Trade Verdict (Risk Score: ${a.score}/100)</div>
+            <div class="text-2xl font-extrabold mt-0.5">${a.verdictColor === 'green' ? '✅' : a.verdictColor === 'amber' ? '⚠️' : '🛑'} ${a.verdict}</div>
+          </div>
+          <div class="text-right">
+            <div class="text-xs opacity-80">Real Net Profit (After Slippage & Fees)</div>
+            <div class="text-xl font-bold font-mono">+${a.realNetPct.toFixed(2)}% ($${a.estNetUsd.toFixed(2)})</div>
+          </div>
+        </div>
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
+          ${a.checks.map(c => `<div class="flex items-start gap-2 text-xs"><span>${c.pass === true ? '✅' : c.pass === 'warn' ? '⚠️' : '❌'}</span><div><strong>${c.label}:</strong> <span class="text-slate-400">${c.detail}</span></div></div>`).join('')}
+        </div>
+      `;
     }
 
     async function testDiscord() {
       const res = await fetch('/api/test-discord', { method: 'POST' });
       const data = await res.json();
-      alert(data.ok ? 'Discord test alert sent! Check your Discord channel.' : `Discord not connected: ${data.error}`);
+      alert(data.ok ? 'Discord test alert sent!' : `Discord not connected: ${data.error}`);
     }
 
     function renderActive() {
@@ -548,13 +490,7 @@
       const body = document.getElementById('tableBody');
 
       if (activeTab === 'funding') {
-        head.innerHTML = `<tr>
-          <th class="px-4 py-3">Coin</th>
-          <th class="px-4 py-3">Long Perp (Lowest Funding)</th>
-          <th class="px-4 py-3">Short Perp (Highest Funding)</th>
-          <th class="px-4 py-3">Funding Spread</th>
-          <th class="px-4 py-3">Est. APR</th>
-        </tr>`;
+        head.innerHTML = `<tr><th class="px-4 py-3">Coin</th><th class="px-4 py-3">Long Perp</th><th class="px-4 py-3">Short Perp</th><th class="px-4 py-3">Spread</th><th class="px-4 py-3">APR</th></tr>`;
         const rows = latestData.fundingMatrix.filter(r => r.symbol.includes(q));
         body.innerHTML = rows.map(r => `
           <tr class="hover:bg-slate-800/40">
@@ -564,41 +500,28 @@
             <td class="px-4 py-3 font-mono font-bold text-emerald-400">+${r.spreadPct.toFixed(4)}%</td>
             <td class="px-4 py-3 font-mono text-xs">${r.aprPct.toFixed(1)}%</td>
           </tr>
-        `).join('') || `<tr><td colspan="5" class="p-6 text-center text-slate-500">No funding spreads found.</td></tr>`;
+        `).join('');
         return;
       }
 
       const listKey = activeTab === 'spotPerp' ? 'spotToPerp' : activeTab === 'perpPerp' ? 'perpToPerp' : 'spotToSpot';
       const rows = (latestData[listKey] || []).filter(r => r.symbol.includes(q));
 
-      head.innerHTML = `<tr>
-        <th class="px-4 py-3">Pair</th>
-        <th class="px-4 py-3">Buy / Long (Ask)</th>
-        <th class="px-4 py-3">Sell / Short (Bid)</th>
-        <th class="px-4 py-3">24h Min Vol</th>
-        <th class="px-4 py-3">Net Spread</th>
-        <th class="px-4 py-3">Funding Diff</th>
-        <th class="px-4 py-3">Status</th>
-        <th class="px-4 py-3">Pre-Trade & Demo</th>
-      </tr>`;
-
-      body.innerHTML = rows.map((r, i) => `
+      head.innerHTML = `<tr><th class="px-4 py-3">Pair</th><th class="px-4 py-3">Buy / Long</th><th class="px-4 py-3">Sell / Short</th><th class="px-4 py-3">Min Vol</th><th class="px-4 py-3">Net Spread</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Audit</th></tr>`;
+      body.innerHTML = rows.map(r => `
         <tr class="hover:bg-slate-800/40">
           <td class="px-4 py-3 font-bold">${r.symbol}</td>
           <td class="px-4 py-3">${r.longExchange}<div class="text-xs font-mono text-slate-400">$${r.longPrice}</div></td>
           <td class="px-4 py-3">${r.shortExchange}<div class="text-xs font-mono text-slate-400">$${r.shortPrice}</div></td>
           <td class="px-4 py-3 text-xs font-mono">$${Math.round(r.minVol24h).toLocaleString()}</td>
           <td class="px-4 py-3 font-mono font-bold text-emerald-400">+${r.netPct.toFixed(2)}%</td>
-          <td class="px-4 py-3 font-mono text-xs ${r.fundingSpreadPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${r.fundingSpreadPct.toFixed(4)}%</td>
-          <td class="px-4 py-3 text-xs">
-            ${r.walletWarning ? '<span class="bg-rose-500/20 text-rose-300 px-2 py-0.5 rounded">⚠️ Wallet Warning</span>' : '<span class="text-slate-400">' + r.ageSec + 's old</span>'}
-          </td>
+          <td class="px-4 py-3 text-xs">${r.walletWarning ? '<span class="bg-rose-500/20 text-rose-300 px-2 py-0.5 rounded">⚠️ Check Wallet</span>' : r.ageSec + 's'}</td>
           <td class="px-4 py-3 flex gap-1.5">
-            <button onclick='openPreTrade(${JSON.stringify(r).replace(/'/g, "&#39;")})' class="bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 px-2.5 py-1 rounded text-xs font-semibold">Audit & Demo</button>
+            <button onclick='openPreTrade(${JSON.stringify(r).replace(/'/g, "&#39;")})' class="bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 px-2.5 py-1 rounded text-xs">Audit</button>
             <button onclick="sim(${r.longPrice}, ${r.shortPrice})" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 rounded text-xs">Calc</button>
           </td>
         </tr>
-      `).join('') || `<tr><td colspan="8" class="p-6 text-center text-slate-500">No spreads matching filters right now. Lower Min Vol to scan small-cap coins.</td></tr>`;
+      `).join('') || `<tr><td colspan="7" class="p-6 text-center text-slate-500">No spreads matching filters right now.</td></tr>`;
     }
 
     async function scan() {
@@ -610,14 +533,16 @@
       document.getElementById('usdtNgn').textContent = `₦${refNgn.toLocaleString()}`;
       document.getElementById('feedStats').textContent = `${latestData.stats.spotMarketsLoaded} Spot + ${latestData.stats.perpMarketsLoaded} Perp markets live • Updated ${new Date(latestData.updatedAt).toLocaleTimeString()}`;
 
-      if (activeTab === 'demo') renderDemo();
+      if (activeTab === 'bot') refreshBotStatus();
       else if (activeTab !== 'calc') renderActive();
-      calc();
     }
 
-    updateDemoTopbar();
+    refreshBotStatus();
     scan();
-    setInterval(scan, 10000);
+    setInterval(() => {
+      if (activeTab === 'bot') refreshBotStatus();
+      else scan();
+    }, 10000);
   </script>
 </body>
 </html>
