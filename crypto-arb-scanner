@@ -1,0 +1,6 @@
+crypto-arb-scanner/
+├── package.json
+├── .env.example
+├── server.js
+└── public/
+    └── index.html
