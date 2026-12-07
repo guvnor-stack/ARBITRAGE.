@@ -11,8 +11,31 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 const PORT = process.env.PORT || 3000;
 const spreadFirstSeen = new Map();
-const latestQuoteMap = new Map(); // Stores latest quotes for Demo live P&L
-let lastAlertTime = 0;
+const latestQuoteMap = new Map();
+let latestScanCache = null;
+
+// Autonomous Bot State (Runs Server-Side)
+const botState = {
+  enabled: process.env.AUTO_BOT_ENABLED === 'true',
+  tradeSizeUsd: 500,     // Size per leg ($500 long + $500 short)
+  minNetPct: 1.0,        // Minimum net spread % to auto-enter
+  minScore: 80,          // Minimum Pre-Trade Audit score (0-100)
+  maxOpenTrades: 3,      // Max simultaneous open hedges
+  hedgedOnly: true,      // True = only Spot<->Futures & Futures<->Futures (instant, no transfer)
+  takeProfitPct: 0.40,   // Close automatically when net ROI hits +0.40%
+  stopLossPct: -3.0,     // Safety stop-loss %
+  cash: 10000,           // $10,000 Demo USDT
+  openTrades: [],
+  closedTrades: [],
+  logs: [],
+  lastScanAt: null,
+};
+
+function addBotLog(msg) {
+  const time = new Date().toLocaleTimeString('en-GB', { hour12: false });
+  botState.logs.unshift(`[${time}] ${msg}`);
+  if (botState.logs.length > 40) botState.logs.pop();
+}
 
 function normSpot(raw) {
   let s = String(raw || '').toUpperCase().replace(/[-_\/]/g, '');
@@ -266,7 +289,6 @@ function buildSpreads(longList, shortList, minVol, maxSpread, disabledCoins, str
   return results.sort((a, b) => b.netPct - a.netPct);
 }
 
-// Live Order Book Fetcher (Top 15 levels for real fill simulation)
 async function getOrderBook(exchange, symbol) {
   const isFuture = exchange.includes('(Futures)');
   const baseEx = exchange.replace(' (Futures)', '');
@@ -321,7 +343,6 @@ async function getOrderBook(exchange, symbol) {
   return { bids: [], asks: [], note: 'Public order book not available for this venue.' };
 }
 
-// Simulate filling tradeSizeUsd through the order book
 function simulateOrderBookFill(levels, targetUsd) {
   if (!levels || !levels.length) return { canFill: false, totalDepthUsd: 0, avgPrice: 0, slippagePct: 0, topPrice: 0 };
   const topPrice = levels[0][0];
@@ -347,12 +368,10 @@ function simulateOrderBookFill(levels, targetUsd) {
   return { canFill, totalDepthUsd, avgPrice, slippagePct, topPrice };
 }
 
-// Live Wallet & Network Swiftness Checker (Public APIs: Gate, KuCoin, Bitget)
 async function getWalletNetworks(exchange, coin) {
   const baseEx = exchange.replace(' (Futures)', '');
   const isFuture = exchange.includes('(Futures)');
 
-  // Futures accounts don't withdraw/deposit the altcoin directly; they hold USDT margin
   if (isFuture) {
     return { supported: true, mode: 'FUTURES_MARGIN', chains: [], note: 'Hedged Futures leg — no coin transfer needed (uses USDT margin).' };
   }
@@ -370,7 +389,6 @@ async function getWalletNetworks(exchange, coin) {
       }));
       return { supported: true, mode: 'SPOT_WALLET', chains };
     }
-
     if (baseEx === 'KuCoin') {
       const { data } = await axios.get(`https://api.kucoin.com/api/v3/currencies/${coin}`, { timeout: 6000 });
       const chains = (data?.data?.chains || []).map(c => ({
@@ -383,7 +401,6 @@ async function getWalletNetworks(exchange, coin) {
       }));
       return { supported: true, mode: 'SPOT_WALLET', chains };
     }
-
     if (baseEx === 'Bitget') {
       const { data } = await axios.get(`https://api.bitget.com/api/v2/spot/public/coins?coin=${coin}`, { timeout: 6000 });
       const item = data?.data?.[0];
@@ -401,7 +418,7 @@ async function getWalletNetworks(exchange, coin) {
     return { supported: false, mode: 'ERROR', chains: [], note: `Wallet check timeout (${e.message})` };
   }
 
-  return { supported: false, mode: 'UNMAPPED', chains: [], note: `${baseEx} hides chain status without an API key — verify deposit/withdraw in ${baseEx} app.` };
+  return { supported: false, mode: 'UNMAPPED', chains: [], note: `${baseEx} hides chain status without an API key.` };
 }
 
 function normChainName(ch) {
@@ -411,7 +428,7 @@ function normChainName(ch) {
   if (c.includes('ERC20') || c === 'ETH' || c === 'ETHEREUM') return 'ETH';
   if (c.includes('SOL')) return 'SOL';
   if (c.includes('ARB')) return 'ARB';
-  if (c.includes('MATIC') || c.includes('POLYGON')) return 'POLYGON';
+  if (c.includes('MATIC') || c === 'POLYGON') return 'POLYGON';
   if (c.includes('AVAX')) return 'AVAXC';
   if (c.includes('TON')) return 'TON';
   if (c.includes('BASE')) return 'BASE';
@@ -420,43 +437,161 @@ function normChainName(ch) {
 
 const FAST_CHAINS = new Set(['SOL', 'TRX', 'BSC', 'ARB', 'POLYGON', 'TON', 'BASE', 'AVAXC', 'SUI', 'APT', 'XRP', 'XLM']);
 
-// Discord Webhook Alerts
+// Reusable Pre-Trade Audit Engine
+async function runPreTradeAudit({ symbol, longEx, shortEx, strategy = 'Spot → Spot', tradeSizeUsd = 1000, ageSec = 0, minVol24h = 0 }) {
+  const coin = String(symbol || '').replace(/USDT$/, '');
+  const [longBook, shortBook, longWallet, shortWallet] = await Promise.all([
+    getOrderBook(longEx, symbol).catch(() => ({ bids: [], asks: [] })),
+    getOrderBook(shortEx, symbol).catch(() => ({ bids: [], asks: [] })),
+    getWalletNetworks(longEx, coin),
+    getWalletNetworks(shortEx, coin),
+  ]);
+
+  const longSim = simulateOrderBookFill(longBook.asks, tradeSizeUsd);
+  const shortSim = simulateOrderBookFill(shortBook.bids, tradeSizeUsd);
+
+  const realGrossPct = (longSim.avgPrice > 0 && shortSim.avgPrice > 0)
+    ? ((shortSim.avgPrice - longSim.avgPrice) / longSim.avgPrice) * 100
+    : 0;
+  const totalSlippagePct = longSim.slippagePct + shortSim.slippagePct;
+  const realNetPct = realGrossPct - 0.20;
+  const estNetUsd = tradeSizeUsd * (realNetPct / 100);
+
+  const isHedgedStrategy = strategy !== 'Spot → Spot';
+  let walletSwiftStatus = 'UNKNOWN';
+  let walletSummary = '';
+  let sharedFastChains = [];
+
+  if (isHedgedStrategy) {
+    walletSwiftStatus = 'HEDGED_NO_TRANSFER';
+    walletSummary = 'Hedged Strategy: No coin transfer needed between exchanges. Execution is instant!';
+  } else if (longWallet.supported && shortWallet.supported) {
+    const openWithdraws = longWallet.chains.filter(c => c.withdrawOpen);
+    const openDeposits = shortWallet.chains.filter(c => c.depositOpen);
+    const depMap = new Map(openDeposits.map(c => [normChainName(c.chain), c]));
+
+    for (const w of openWithdraws) {
+      const key = normChainName(w.chain);
+      if (depMap.has(key)) {
+        const d = depMap.get(key);
+        sharedFastChains.push({
+          chain: w.chain,
+          isFast: FAST_CHAINS.has(key),
+          congested: w.congestion === 'congested' || d.congestion === 'congested',
+          withdrawFeeCoins: w.withdrawFee,
+          confirmations: d.confirmations || w.confirmations,
+        });
+      }
+    }
+
+    if (sharedFastChains.length === 0) {
+      walletSwiftStatus = 'BLOCKED';
+      walletSummary = `NO matching open Withdraw→Deposit network between ${longEx} and ${shortEx}.`;
+    } else {
+      const cleanFast = sharedFastChains.find(c => c.isFast && !c.congested);
+      const anyClean = sharedFastChains.find(c => !c.congested);
+      if (cleanFast) {
+        walletSwiftStatus = 'SWIFT';
+        walletSummary = `Swift transfer ready via ${cleanFast.chain} (normal congestion).`;
+      } else if (anyClean) {
+        walletSwiftStatus = 'NORMAL';
+        walletSummary = `Open via ${anyClean.chain}, standard speed.`;
+      } else {
+        walletSwiftStatus = 'CONGESTED';
+        walletSummary = `Network (${sharedFastChains[0].chain}) is currently CONGESTED.`;
+      }
+    }
+  } else {
+    const blockedLong = longWallet.supported && !longWallet.chains.some(c => c.withdrawOpen);
+    const blockedShort = shortWallet.supported && !shortWallet.chains.some(c => c.depositOpen);
+    if (blockedLong || blockedShort) {
+      walletSwiftStatus = 'BLOCKED';
+      walletSummary = blockedLong ? `${longEx} withdrawals DISABLED for ${coin}!` : `${shortEx} deposits DISABLED for ${coin}!`;
+    } else {
+      walletSwiftStatus = 'VERIFY_APP';
+      walletSummary = `${longWallet.note || ''} ${shortWallet.note || ''}`.trim();
+    }
+  }
+
+  let score = 100;
+  const checks = [];
+
+  if (!longSim.canFill || !shortSim.canFill) {
+    score -= 40;
+    checks.push({ pass: false, label: 'Order Book Liquidity', detail: `Insufficient depth to fill $${tradeSizeUsd} cleanly.` });
+  } else if (totalSlippagePct > 0.5) {
+    score -= 20;
+    checks.push({ pass: false, label: 'Order Book Slippage', detail: `High slippage (${totalSlippagePct.toFixed(2)}%) on $${tradeSizeUsd}.` });
+  } else {
+    checks.push({ pass: true, label: 'Order Book Liquidity', detail: `Top book absorbs $${tradeSizeUsd} (${totalSlippagePct.toFixed(2)}% slippage).` });
+  }
+
+  if (walletSwiftStatus === 'BLOCKED') {
+    score -= 60;
+    checks.push({ pass: false, label: 'Wallet & Transfer Speed', detail: walletSummary });
+  } else if (walletSwiftStatus === 'CONGESTED') {
+    score -= 25;
+    checks.push({ pass: false, label: 'Wallet & Transfer Speed', detail: walletSummary });
+  } else if (walletSwiftStatus === 'VERIFY_APP') {
+    score -= 15;
+    checks.push({ pass: 'warn', label: 'Wallet & Transfer Speed', detail: walletSummary });
+  } else {
+    checks.push({ pass: true, label: 'Wallet & Transfer Speed', detail: walletSummary });
+  }
+
+  if (minVol24h > 0 && minVol24h < 100000) {
+    score -= 15;
+    checks.push({ pass: 'warn', label: '24h Market Volume', detail: `Moderate 24h volume ($${Math.round(minVol24h).toLocaleString()}).` });
+  } else {
+    checks.push({ pass: true, label: '24h Market Volume', detail: `Healthy 24h volume ($${Math.round(minVol24h).toLocaleString()}).` });
+  }
+
+  if (ageSec > 1800) {
+    score -= 25;
+    checks.push({ pass: false, label: 'Gap Freshness', detail: `Stuck for ${Math.floor(ageSec / 60)}m (possible trap).` });
+  } else {
+    checks.push({ pass: true, label: 'Gap Freshness', detail: `Fresh gap (${ageSec}s old).` });
+  }
+
+  if (realNetPct <= 0.2) {
+    score -= 35;
+    checks.push({ pass: false, label: 'Net Profit After Slippage', detail: `Drops to ${realNetPct.toFixed(2)}% after slippage & fees.` });
+  } else {
+    checks.push({ pass: true, label: 'Net Profit After Slippage', detail: `Strong net edge of +${realNetPct.toFixed(2)}% (~$${estNetUsd.toFixed(2)}).` });
+  }
+
+  score = Math.max(0, Math.min(100, score));
+  let verdict = 'DO NOT ENTER';
+  let verdictColor = 'red';
+  if (score >= 78 && walletSwiftStatus !== 'BLOCKED' && realNetPct > 0.2) {
+    verdict = 'PERFECT TO ENTER';
+    verdictColor = 'green';
+  } else if (score >= 50 && walletSwiftStatus !== 'BLOCKED' && realNetPct > 0) {
+    verdict = 'CAUTION — CHECK MANUALLY';
+    verdictColor = 'amber';
+  }
+
+  return {
+    symbol, longEx, shortEx, strategy, tradeSizeUsd,
+    longBook, shortBook, longSim, shortSim,
+    realGrossPct, realNetPct, estNetUsd, totalSlippagePct,
+    walletSwiftStatus, walletSummary, sharedFastChains,
+    score, verdict, verdictColor, checks,
+  };
+}
+
 async function sendDiscordMessage(embed) {
   const webhookUrl = process.env.DISCORD_WEBHOOK_URL;
   if (!webhookUrl) return { ok: false, error: 'Missing DISCORD_WEBHOOK_URL' };
-  await axios.post(webhookUrl, { username: 'ArbScanner Bot', embeds: [embed] });
-  return { ok: true };
-}
-
-async function maybeDiscordAlert(topList) {
-  const minPct = +(process.env.ALERT_MIN_PROFIT_PCT || 1.5);
-  if (!process.env.DISCORD_WEBHOOK_URL || Date.now() - lastAlertTime < 60000) return;
-
-  const hit = topList.find(x => x.netPct >= minPct && !x.walletWarning);
-  if (!hit) return;
-  lastAlertTime = Date.now();
-
   try {
-    await sendDiscordMessage({
-      title: `🚀 Arbitrage Signal: ${hit.symbol} (+${hit.netPct.toFixed(2)}%)`,
-      color: 0x10b981,
-      fields: [
-        { name: 'Strategy', value: hit.strategy, inline: true },
-        { name: 'Min 24h Vol', value: `$${Math.round(hit.minVol24h).toLocaleString()}`, inline: true },
-        { name: 'Net Spread', value: `+${hit.netPct.toFixed(2)}%`, inline: true },
-        { name: 'Buy / Long', value: `${hit.longExchange} @ $${hit.longPrice}`, inline: true },
-        { name: 'Sell / Short', value: `${hit.shortExchange} @ $${hit.shortPrice}`, inline: true },
-        { name: 'Gap Age', value: `${hit.ageSec}s`, inline: true },
-      ],
-      timestamp: new Date().toISOString(),
-    });
-  } catch (e) { console.error('Discord:', e.message); }
+    await axios.post(webhookUrl, { username: 'ArbScanner Auto-Bot', embeds: [embed] });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
 }
 
-app.get('/api/scan', async (req, res) => {
-  const minVol = +(req.query.minVol || 50000);
-  const maxSpread = +(req.query.maxSpread || 75);
-
+async function runFullMarketScan(minVol = 50000, maxSpread = 75) {
   const [bybit, gate, bitget, kucoin, mexc, okxBin, ng] = await Promise.all([
     fetchBybit(), fetchGate(), fetchBitget(), fetchKucoin(), fetchMexc(), fetchOkxAndBinance(), fetchNigeriaRails(),
   ]);
@@ -464,7 +599,6 @@ app.get('/api/scan', async (req, res) => {
   const allSpot = [...bybit.spot, ...gate.spot, ...bitget.spot, ...kucoin.spot, ...mexc.spot, ...okxBin.spot, ...ng.spot];
   const allPerps = [...bybit.perps, ...gate.perps, ...bitget.perps, ...kucoin.perps, ...mexc.perps, ...okxBin.perps];
 
-  // Cache latest quotes for Live Demo P&L tracking
   for (const q of [...allSpot, ...allPerps]) {
     latestQuoteMap.set(`${q.symbol}:${q.exchange}`, q);
   }
@@ -495,9 +629,7 @@ app.get('/api/scan', async (req, res) => {
   }
   fundingMatrix.sort((a, b) => b.spreadPct - a.spreadPct);
 
-  maybeDiscordAlert([...spotToPerp, ...perpToPerp, ...spotToSpot]);
-
-  res.json({
+  latestScanCache = {
     updatedAt: new Date().toISOString(),
     usdtNgn: ng.usdtNgn,
     stats: { spotMarketsLoaded: allSpot.length, perpMarketsLoaded: allPerps.length },
@@ -505,195 +637,237 @@ app.get('/api/scan', async (req, res) => {
     spotToPerp: spotToPerp.slice(0, 100),
     perpToPerp: perpToPerp.slice(0, 100),
     fundingMatrix: fundingMatrix.slice(0, 80),
-  });
-});
+  };
+  return latestScanCache;
+}
 
-// FULL PRE-TRADE AUDIT ENDPOINT (Order Book + Slippage + Swift Wallet Check + Risk Score + Verdict)
-app.get('/api/pretrade', async (req, res) => {
-  const { symbol, longEx, shortEx, strategy = 'Spot → Spot' } = req.query;
-  const tradeSizeUsd = Math.max(10, +(req.query.tradeSizeUsd || 1000));
-  const ageSec = +(req.query.ageSec || 0);
-  const minVol24h = +(req.query.minVol24h || 0);
-  const coin = String(symbol || '').replace(/USDT$/, '');
+// AUTONOMOUS BOT ENGINE (Runs every 25 seconds when enabled)
+let botRunningTick = false;
+async function botTick() {
+  if (!botState.enabled || botRunningTick) return;
+  botRunningTick = true;
 
   try {
-    const [longBook, shortBook, longWallet, shortWallet] = await Promise.all([
-      getOrderBook(longEx, symbol).catch(() => ({ bids: [], asks: [] })),
-      getOrderBook(shortEx, symbol).catch(() => ({ bids: [], asks: [] })),
-      getWalletNetworks(longEx, coin),
-      getWalletNetworks(shortEx, coin),
-    ]);
+    const scan = await runFullMarketScan(50000, 75);
+    botState.lastScanAt = scan.updatedAt;
 
-    const longSim = simulateOrderBookFill(longBook.asks, tradeSizeUsd);
-    const shortSim = simulateOrderBookFill(shortBook.bids, tradeSizeUsd);
+    // 1. Check Open Trades for Auto-Exit (Take Profit / Convergence / Stop Loss)
+    for (let i = botState.openTrades.length - 1; i >= 0; i--) {
+      const t = botState.openTrades[i];
+      const longQ = latestQuoteMap.get(`${t.symbol}:${t.longEx}`);
+      const shortQ = latestQuoteMap.get(`${t.symbol}:${t.shortEx}`);
+      if (!longQ || !shortQ) continue;
 
-    const realGrossPct = (longSim.avgPrice > 0 && shortSim.avgPrice > 0)
-      ? ((shortSim.avgPrice - longSim.avgPrice) / longSim.avgPrice) * 100
-      : 0;
-    const totalSlippagePct = longSim.slippagePct + shortSim.slippagePct;
-    const estFeesPct = 0.20;
-    const realNetPct = realGrossPct - estFeesPct;
-    const estNetUsd = tradeSizeUsd * (realNetPct / 100);
+      const longLive = longQ.bid;
+      const shortLive = shortQ.ask;
+      const longPnl = (longLive - t.entryLong) * t.coins;
+      const shortPnl = (t.entryShort - shortLive) * t.coins;
+      const feesUsd = (t.sizePerLeg * 2) * 0.002;
+      const netPnl = longPnl + shortPnl - feesUsd;
+      const roiPct = (netPnl / (t.sizePerLeg * 2)) * 100;
+      const currentGapPct = ((shortLive - longLive) / longLive) * 100;
 
-    // Evaluate Wallet & Network Swiftness
-    const isHedgedStrategy = strategy !== 'Spot → Spot';
-    let walletSwiftStatus = 'UNKNOWN'; // SWIFT, CONGESTED, BLOCKED, HEDGED_NO_TRANSFER, VERIFY_APP
-    let walletSummary = '';
-    let sharedFastChains = [];
+      let closeReason = null;
+      if (roiPct >= botState.takeProfitPct) closeReason = `Take Profit Hit (+${roiPct.toFixed(2)}%)`;
+      else if (currentGapPct <= 0.10 && roiPct > 0.05) closeReason = `Gap Converged (+${roiPct.toFixed(2)}%)`;
+      else if (roiPct <= botState.stopLossPct) closeReason = `Stop Loss Triggered (${roiPct.toFixed(2)}%)`;
 
-    if (isHedgedStrategy) {
-      walletSwiftStatus = 'HEDGED_NO_TRANSFER';
-      walletSummary = 'Hedged Strategy: No coin transfer needed between exchanges. Execution is instant!';
-    } else if (longWallet.supported && shortWallet.supported) {
-      const openWithdraws = longWallet.chains.filter(c => c.withdrawOpen);
-      const openDeposits = shortWallet.chains.filter(c => c.depositOpen);
-      const depMap = new Map(openDeposits.map(c => [normChainName(c.chain), c]));
+      if (closeReason) {
+        botState.openTrades.splice(i, 1);
+        botState.cash += (t.sizePerLeg * 2) + netPnl;
+        const closed = { ...t, longPnl, shortPnl, netPnl, roiPct, closeReason, closedAt: new Date().toISOString() };
+        botState.closedTrades.unshift(closed);
+        addBotLog(`💰 AUTO-CLOSED ${t.symbol}: ${netPnl >= 0 ? '+' : ''}$${netPnl.toFixed(2)} (${closeReason})`);
 
-      for (const w of openWithdraws) {
-        const key = normChainName(w.chain);
-        if (depMap.has(key)) {
-          const d = depMap.get(key);
-          sharedFastChains.push({
-            chain: w.chain,
-            isFast: FAST_CHAINS.has(key),
-            congested: w.congestion === 'congested' || d.congestion === 'congested',
-            withdrawFeeCoins: w.withdrawFee,
-            confirmations: d.confirmations || w.confirmations,
+        sendDiscordMessage({
+          title: `💰 Auto-Bot Closed Trade: ${t.symbol}`,
+          color: netPnl >= 0 ? 0x10b981 : 0xef4444,
+          fields: [
+            { name: 'Reason', value: closeReason, inline: true },
+            { name: 'Net Profit', value: `${netPnl >= 0 ? '+' : ''}$${netPnl.toFixed(2)}`, inline: true },
+            { name: 'Demo Balance', value: `$${botState.cash.toFixed(2)}`, inline: true },
+          ],
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
+
+    // 2. Look for New Trades if slots & cash available
+    const neededCash = botState.tradeSizeUsd * 2;
+    if (botState.openTrades.length < botState.maxOpenTrades && botState.cash >= neededCash) {
+      const pool = botState.hedgedOnly
+        ? [...scan.spotToPerp, ...scan.perpToPerp]
+        : [...scan.spotToPerp, ...scan.perpToPerp, ...scan.spotToSpot];
+
+      const candidates = pool
+        .filter(c =>
+          c.netPct >= botState.minNetPct &&
+          !c.walletWarning &&
+          !botState.openTrades.some(o => o.symbol === c.symbol)
+        )
+        .slice(0, 3); // Audit top 3 candidates per cycle
+
+      for (const c of candidates) {
+        if (botState.openTrades.length >= botState.maxOpenTrades || botState.cash < neededCash) break;
+
+        const audit = await runPreTradeAudit({
+          symbol: c.symbol,
+          longEx: c.longExchange,
+          shortEx: c.shortExchange,
+          strategy: c.strategy,
+          tradeSizeUsd: botState.tradeSizeUsd,
+          ageSec: c.ageSec,
+          minVol24h: c.minVol24h,
+        });
+
+        if (audit.verdict === 'PERFECT TO ENTER' && audit.score >= botState.minScore && audit.realNetPct >= botState.minNetPct) {
+          const entryLong = audit.longSim.avgPrice;
+          const entryShort = audit.shortSim.avgPrice;
+          const coins = botState.tradeSizeUsd / entryLong;
+
+          botState.cash -= neededCash;
+          botState.openTrades.unshift({
+            id: Date.now() + Math.floor(Math.random() * 1000),
+            symbol: c.symbol,
+            strategy: c.strategy,
+            longEx: c.longExchange,
+            shortEx: c.shortExchange,
+            sizePerLeg: botState.tradeSizeUsd,
+            coins,
+            entryLong,
+            entryShort,
+            auditScore: audit.score,
+            entryEdgePct: audit.realNetPct,
+            openedAt: new Date().toISOString(),
           });
-        }
-      }
 
-      if (sharedFastChains.length === 0) {
-        walletSwiftStatus = 'BLOCKED';
-        walletSummary = `NO matching open Withdraw→Deposit network between ${longEx} and ${shortEx}. Risk of trapped funds!`;
-      } else {
-        const cleanFast = sharedFastChains.find(c => c.isFast && !c.congested);
-        const anyClean = sharedFastChains.find(c => !c.congested);
-        if (cleanFast) {
-          walletSwiftStatus = 'SWIFT';
-          walletSummary = `Swift transfer ready via ${cleanFast.chain} (${cleanFast.confirmations ? cleanFast.confirmations + ' confirms' : 'fast chain'}, normal congestion).`;
-        } else if (anyClean) {
-          walletSwiftStatus = 'NORMAL';
-          walletSummary = `Open via ${anyClean.chain}, but chain may take a few minutes (ERC20/BTC speed).`;
+          addBotLog(`🤖 AUTO-ENTERED ${c.symbol} (${c.strategy}) | Score: ${audit.score}/100 | Edge: +${audit.realNetPct.toFixed(2)}%`);
+
+          sendDiscordMessage({
+            title: `🤖 Auto-Bot Entered: ${c.symbol} (+${audit.realNetPct.toFixed(2)}%)`,
+            color: 0x3b82f6,
+            fields: [
+              { name: 'Strategy', value: c.strategy, inline: true },
+              { name: 'Audit Score', value: `${audit.score}/100 (PERFECT)`, inline: true },
+              { name: 'Size / Leg', value: `$${botState.tradeSizeUsd}`, inline: true },
+              { name: 'Long / Buy', value: `${c.longExchange} @ $${entryLong.toPrecision(6)}`, inline: true },
+              { name: 'Short / Sell', value: `${c.shortExchange} @ $${entryShort.toPrecision(6)}`, inline: true },
+            ],
+            timestamp: new Date().toISOString(),
+          });
         } else {
-          walletSwiftStatus = 'CONGESTED';
-          walletSummary = `Matching chain found (${sharedFastChains[0].chain}), but network is currently CONGESTED.`;
+          addBotLog(`⏭️ Skipped ${c.symbol} (${c.longExchange}→${c.shortExchange}): ${audit.verdict} (Score ${audit.score}, Net ${audit.realNetPct.toFixed(2)}%)`);
         }
       }
-    } else {
-      // One or both exchanges hide wallet chain status publicly
-      const blockedLong = longWallet.supported && !longWallet.chains.some(c => c.withdrawOpen);
-      const blockedShort = shortWallet.supported && !shortWallet.chains.some(c => c.depositOpen);
-      if (blockedLong || blockedShort) {
-        walletSwiftStatus = 'BLOCKED';
-        walletSummary = blockedLong
-          ? `${longEx} currently has ALL withdrawals DISABLED for ${coin}!`
-          : `${shortEx} currently has ALL deposits DISABLED for ${coin}!`;
-      } else {
-        walletSwiftStatus = 'VERIFY_APP';
-        walletSummary = `${longWallet.note || ''} ${shortWallet.note || ''}`.trim();
-      }
     }
+  } catch (err) {
+    addBotLog(`⚠️ Bot cycle error: ${err.message}`);
+  } finally {
+    botRunningTick = false;
+  }
+}
 
-    // Risk Score & Final Verdict Engine
-    let score = 100;
-    const checks = [];
+setInterval(botTick, 25000); // Run Auto-Bot every 25 seconds
 
-    // Check 1: Order Book Depth & Slippage
-    if (!longSim.canFill || !shortSim.canFill) {
-      score -= 40;
-      checks.push({ pass: false, label: 'Order Book Liquidity', detail: `Insufficient book depth to fill $${tradeSizeUsd} cleanly (Long depth: $${Math.round(longSim.totalDepthUsd)}, Short depth: $${Math.round(shortSim.totalDepthUsd)}).` });
-    } else if (totalSlippagePct > 0.5) {
-      score -= 20;
-      checks.push({ pass: false, label: 'Order Book Slippage', detail: `High slippage of ${totalSlippagePct.toFixed(2)}% on $${tradeSizeUsd} size.` });
-    } else {
-      checks.push({ pass: true, label: 'Order Book Liquidity', detail: `Top book absorbs $${tradeSizeUsd} with only ${totalSlippagePct.toFixed(2)}% slippage.` });
-    }
+// Health endpoint (For keeping Render Free Tier awake via cron-job.org)
+app.get('/health', (req, res) => {
+  res.json({ ok: true, botEnabled: botState.enabled, openTrades: botState.openTrades.length });
+});
 
-    // Check 2: Wallet Swiftness
-    if (walletSwiftStatus === 'BLOCKED') {
-      score -= 60;
-      checks.push({ pass: false, label: 'Wallet & Transfer Speed', detail: walletSummary });
-    } else if (walletSwiftStatus === 'CONGESTED') {
-      score -= 25;
-      checks.push({ pass: false, label: 'Wallet & Transfer Speed', detail: walletSummary });
-    } else if (walletSwiftStatus === 'VERIFY_APP') {
-      score -= 15;
-      checks.push({ pass: 'warn', label: 'Wallet & Transfer Speed', detail: walletSummary });
-    } else {
-      checks.push({ pass: true, label: 'Wallet & Transfer Speed', detail: walletSummary });
-    }
+app.get('/api/scan', async (req, res) => {
+  const minVol = +(req.query.minVol || 50000);
+  const maxSpread = +(req.query.maxSpread || 75);
+  const data = await runFullMarketScan(minVol, maxSpread);
+  res.json(data);
+});
 
-    // Check 3: 24h Volume & Spread Age (Trap Detector)
-    if (minVol24h > 0 && minVol24h < 100000) {
-      score -= 15;
-      checks.push({ pass: 'warn', label: '24h Market Volume', detail: `Moderate/Low 24h volume ($${Math.round(minVol24h).toLocaleString()}). Watch for thin liquidity.` });
-    } else {
-      checks.push({ pass: true, label: '24h Market Volume', detail: `Healthy 24h volume ($${Math.round(minVol24h).toLocaleString()}).` });
-    }
-
-    if (ageSec > 1800) {
-      score -= 25;
-      checks.push({ pass: false, label: 'Gap Freshness', detail: `Gap has been stuck for ${Math.floor(ageSec / 60)} mins — often indicates a hidden transfer issue or delisting.` });
-    } else {
-      checks.push({ pass: true, label: 'Gap Freshness', detail: `Fresh gap (${ageSec}s old).` });
-    }
-
-    // Check 4: Real Net Profit After Slippage & Fees
-    if (realNetPct <= 0.2) {
-      score -= 35;
-      checks.push({ pass: false, label: 'Net Profit After Slippage', detail: `After slippage & 0.20% fees, net profit drops to ${realNetPct.toFixed(2)}% ($${estNetUsd.toFixed(2)}). Too thin!` });
-    } else {
-      checks.push({ pass: true, label: 'Net Profit After Slippage', detail: `Strong real net edge of +${realNetPct.toFixed(2)}% (~$${estNetUsd.toFixed(2)} on $${tradeSizeUsd}).` });
-    }
-
-    score = Math.max(0, Math.min(100, score));
-    let verdict = 'DO NOT ENTER';
-    let verdictColor = 'red';
-    if (score >= 78 && walletSwiftStatus !== 'BLOCKED' && realNetPct > 0.2) {
-      verdict = 'PERFECT TO ENTER';
-      verdictColor = 'green';
-    } else if (score >= 50 && walletSwiftStatus !== 'BLOCKED' && realNetPct > 0) {
-      verdict = 'CAUTION — CHECK MANUALLY';
-      verdictColor = 'amber';
-    }
-
-    res.json({
-      symbol, longEx, shortEx, strategy, tradeSizeUsd,
-      longBook, shortBook,
-      longSim, shortSim,
-      realGrossPct, realNetPct, estNetUsd, totalSlippagePct,
-      walletSwiftStatus, walletSummary, sharedFastChains,
-      score, verdict, verdictColor, checks,
+app.get('/api/pretrade', async (req, res) => {
+  try {
+    const result = await runPreTradeAudit({
+      symbol: req.query.symbol,
+      longEx: req.query.longEx,
+      shortEx: req.query.shortEx,
+      strategy: req.query.strategy || 'Spot → Spot',
+      tradeSizeUsd: Math.max(10, +(req.query.tradeSizeUsd || 1000)),
+      ageSec: +(req.query.ageSec || 0),
+      minVol24h: +(req.query.minVol24h || 0),
     });
+    res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Live Prices Endpoint for Open Demo Positions
-app.post('/api/demo-prices', (req, res) => {
-  const queries = req.body?.queries || [];
-  const prices = {};
-  for (const { symbol, exchange } of queries) {
-    const q = latestQuoteMap.get(`${symbol}:${exchange}`);
-    if (q) prices[`${symbol}:${exchange}`] = { bid: q.bid, ask: q.ask };
+// Auto-Bot Status & Live Unrealized P&L
+app.get('/api/bot/status', (req, res) => {
+  const enrichedOpen = botState.openTrades.map(t => {
+    const longLive = latestQuoteMap.get(`${t.symbol}:${t.longEx}`)?.bid || t.entryLong;
+    const shortLive = latestQuoteMap.get(`${t.symbol}:${t.shortEx}`)?.ask || t.entryShort;
+    const longPnl = (longLive - t.entryLong) * t.coins;
+    const shortPnl = (t.entryShort - shortLive) * t.coins;
+    const netPnl = longPnl + shortPnl - (t.sizePerLeg * 2 * 0.002);
+    return { ...t, longLive, shortLive, longPnl, shortPnl, netPnl };
+  });
+
+  res.json({
+    ...botState,
+    openTrades: enrichedOpen,
+    usdtNgn: latestScanCache?.usdtNgn || 1600,
+  });
+});
+
+app.post('/api/bot/config', (req, res) => {
+  const { enabled, tradeSizeUsd, minNetPct, minScore, maxOpenTrades, hedgedOnly, takeProfitPct, stopLossPct } = req.body || {};
+  if (typeof enabled === 'boolean') {
+    botState.enabled = enabled;
+    addBotLog(enabled ? '🟢 Auto-Bot STARTED by user.' : '🔴 Auto-Bot PAUSED by user.');
+    if (enabled) botTick(); // Run immediately on start
   }
-  res.json({ prices });
+  if (tradeSizeUsd >= 10) botState.tradeSizeUsd = +tradeSizeUsd;
+  if (minNetPct >= 0.2) botState.minNetPct = +minNetPct;
+  if (minScore >= 50 && minScore <= 100) botState.minScore = +minScore;
+  if (maxOpenTrades >= 1 && maxOpenTrades <= 10) botState.maxOpenTrades = +maxOpenTrades;
+  if (typeof hedgedOnly === 'boolean') botState.hedgedOnly = hedgedOnly;
+  if (takeProfitPct >= 0.1) botState.takeProfitPct = +takeProfitPct;
+  if (stopLossPct <= -0.5) botState.stopLossPct = +stopLossPct;
+  res.json({ ok: true, botState });
+});
+
+app.post('/api/bot/close/:id', (req, res) => {
+  const id = +req.params.id;
+  const idx = botState.openTrades.findIndex(t => t.id === id);
+  if (idx === -1) return res.status(404).json({ error: 'Trade not found' });
+  const t = botState.openTrades[idx];
+  const longLive = latestQuoteMap.get(`${t.symbol}:${t.longEx}`)?.bid || t.entryLong;
+  const shortLive = latestQuoteMap.get(`${t.symbol}:${t.shortEx}`)?.ask || t.entryShort;
+  const longPnl = (longLive - t.entryLong) * t.coins;
+  const shortPnl = (t.entryShort - shortLive) * t.coins;
+  const netPnl = longPnl + shortPnl - (t.sizePerLeg * 2 * 0.002);
+
+  botState.openTrades.splice(idx, 1);
+  botState.cash += (t.sizePerLeg * 2) + netPnl;
+  botState.closedTrades.unshift({ ...t, longPnl, shortPnl, netPnl, closeReason: 'Manual Close', closedAt: new Date().toISOString() });
+  addBotLog(`🖐️ Manually closed ${t.symbol}: ${netPnl >= 0 ? '+' : ''}$${netPnl.toFixed(2)}`);
+  res.json({ ok: true });
+});
+
+app.post('/api/bot/reset', (req, res) => {
+  botState.cash = 10000;
+  botState.openTrades = [];
+  botState.closedTrades = [];
+  botState.logs = [];
+  addBotLog('🔄 Demo Auto-Bot account reset to $10,000.00');
+  res.json({ ok: true });
 });
 
 app.post('/api/test-discord', async (req, res) => {
-  try {
-    const out = await sendDiscordMessage({
-      title: '✅ Discord Alert Connected!',
-      description: 'Your Global Crypto Arbitrage Scanner is live and ready to send spread alerts.',
-      color: 0x3b82f6,
-      timestamp: new Date().toISOString(),
-    });
-    res.json(out);
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
-  }
+  const out = await sendDiscordMessage({
+    title: '✅ Discord Alert Connected!',
+    description: 'Your Autonomous Crypto Arbitrage Bot will ping you here whenever it opens or closes a trade.',
+    color: 0x3b82f6,
+    timestamp: new Date().toISOString(),
+  });
+  res.json(out);
 });
 
-app.listen(PORT, () => console.log(`Scanner running on port ${PORT}`));
+app.listen(PORT, () => console.log(`Autonomous Scanner running on port ${PORT}`));
